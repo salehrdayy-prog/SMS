@@ -1,164 +1,123 @@
-const csrfToken = document.body.dataset.csrf;
-const $ = (id) => document.getElementById(id);
-const serviceNames = {
-  "shop-demo": "فروشگاه آزمایشی",
-  "school-demo": "سامانه آموزشی آزمایشی",
-  "bank-demo": "بانک شبیه‌سازی‌شده",
-  "social-demo": "شبکه اجتماعی آزمایشی"
-};
-
-function toPersianDigits(value) {
-  return String(value).replace(/[0-9]/g, d => "۰۱۲۳۴۵۶۷۸۹"[Number(d)]);
-}
-function showMessage(id, message, type) {
-  const el = $(id);
-  el.textContent = message || "";
-  el.className = "message" + (type ? " " + type : "");
-}
-function toast(message) {
-  const el = $("toast");
-  el.textContent = message;
-  el.classList.add("show");
-  window.setTimeout(() => el.classList.remove("show"), 2600);
-}
-async function api(url, options = {}) {
-  const headers = { ...(options.headers || {}) };
-  if (options.method === "POST") {
-    headers["Content-Type"] = "application/json";
-    headers["X-CSRF-Token"] = csrfToken;
-  }
-  const response = await fetch(url, { ...options, headers });
-  const data = await response.json();
-  if (!response.ok && !data.error) throw new Error("خطای ارتباط با سرور");
-  return { response, data };
-}
-function formatDate(value) {
-  try {
-    return new Date(value).toLocaleString("fa-IR", { dateStyle: "short", timeStyle: "short" });
-  } catch {
-    return value;
-  }
-}
-function renderEvents(events) {
-  const body = $("eventsBody");
-  if (!events.length) {
-    body.innerHTML = '<tr><td colspan="6" class="empty">هنوز رویدادی ثبت نشده است.</td></tr>';
-    return;
-  }
-  body.replaceChildren();
-  events.forEach(event => {
-    const tr = document.createElement("tr");
-    const values = [
-      formatDate(event.created_at),
-      event.test_id,
-      serviceNames[event.service_id] || event.service_id,
-      event.event_type === "OTP_REQUEST" ? "ساخت کد" : "بررسی کد",
-      event.result === "success" ? "موفق" : "ناموفق",
-      event.detail
-    ];
-    values.forEach((value, index) => {
-      const td = document.createElement("td");
-      td.textContent = value;
-      if (index === 4) {
-        const tag = document.createElement("span");
-        tag.className = "status-tag " + (event.result === "success" ? "success" : "failed");
-        tag.textContent = value;
-        td.replaceChildren(tag);
-      }
-      tr.appendChild(td);
-    });
-    body.appendChild(tr);
-  });
-}
-async function refreshDashboard() {
-  try {
-    const { data } = await api("/api/stats");
-    if (!data.ok) throw new Error("دریافت آمار ناموفق بود.");
-    $("totalStat").textContent = toPersianDigits(data.stats.total);
-    $("successStat").textContent = toPersianDigits(data.stats.successful);
-    $("failedStat").textContent = toPersianDigits(data.stats.failed);
-    $("activeStat").textContent = toPersianDigits(data.stats.active_codes);
-    renderEvents(data.recent);
-  } catch (error) {
-    toast(error.message || "خطا در دریافت اطلاعات");
-  }
-}
-function getFormValues() {
-  return {
-    test_id: $("testId").value.trim().toUpperCase(),
-    service_id: $("serviceId").value
+(() => {
+  "use strict";
+  const $ = (id) => document.getElementById(id);
+  const csrf = document.querySelector('meta[name="csrf-token"]')?.content || "";
+  const pageNames = {
+    dashboard: "داشبورد", modules: "مدیریت ماژول‌ها", otp: "آزمایشگاه OTP",
+    debug: "مرکز دیباگ", logs: "گزارش فعالیت‌ها", settings: "تنظیمات"
   };
-}
-$("requestBtn").addEventListener("click", async () => {
-  const button = $("requestBtn");
-  button.disabled = true;
-  showMessage("requestMessage", "در حال ساخت کد آزمایشی…", "");
-  $("demoCodeBox").classList.add("hidden");
-  try {
-    const { data } = await api("/api/otp/request", {
-      method: "POST",
-      body: JSON.stringify(getFormValues())
+  let browserErrors = [];
+
+  function toast(message) {
+    const node = $("toast");
+    node.textContent = message;
+    node.classList.add("show");
+    window.setTimeout(() => node.classList.remove("show"), 2800);
+  }
+  function showPage(name) {
+    document.querySelectorAll(".page").forEach(p => p.classList.toggle("active", p.id === `page-${name}`));
+    document.querySelectorAll(".nav-item").forEach(b => b.classList.toggle("active", b.dataset.page === name));
+    $("pageHeading").textContent = pageNames[name] || "داشبورد";
+    $("sidebar").classList.remove("open");
+    window.scrollTo({top: 0, behavior: "smooth"});
+    if (name === "logs") loadEvents();
+    if (name === "debug") runDiagnostics();
+  }
+  document.querySelectorAll("[data-page]").forEach(b => b.addEventListener("click", () => showPage(b.dataset.page)));
+  document.querySelectorAll("[data-go]").forEach(b => b.addEventListener("click", () => showPage(b.dataset.go)));
+  $("menuToggle").addEventListener("click", () => $("sidebar").classList.toggle("open"));
+
+  async function api(url, options = {}) {
+    const response = await fetch(url, {
+      ...options,
+      headers: {"Content-Type": "application/json", ...(options.headers || {})}
     });
-    if (!data.ok) throw new Error(data.error);
-    $("demoCode").textContent = data.demo_code;
-    $("verifyCode").value = data.demo_code;
-    $("expiryText").textContent = "اعتبار: " + toPersianDigits(data.expires_in) + " ثانیه";
-    $("demoCodeBox").classList.remove("hidden");
-    showMessage("requestMessage", data.message, "success");
-    await refreshDashboard();
-  } catch (error) {
-    showMessage("requestMessage", error.message || "ساخت کد ناموفق بود.", "error");
-    await refreshDashboard();
-  } finally {
-    button.disabled = false;
+    let body;
+    try { body = await response.json(); }
+    catch { throw new Error(`پاسخ سرور قابل خواندن نیست (${response.status})`); }
+    if (!response.ok || body.ok === false) throw new Error(body.error || `خطای سرور ${response.status}`);
+    return body;
   }
-});
-$("verifyBtn").addEventListener("click", async () => {
-  const button = $("verifyBtn");
-  button.disabled = true;
-  showMessage("verifyMessage", "در حال بررسی کد…", "");
-  try {
-    const payload = { ...getFormValues(), code: $("verifyCode").value.trim() };
-    const { data } = await api("/api/otp/verify", {
-      method: "POST",
-      body: JSON.stringify(payload)
-    });
-    if (!data.ok) throw new Error(data.error);
-    showMessage("verifyMessage", data.message, "success");
-    toast("کد با موفقیت تأیید شد.");
-    await refreshDashboard();
-  } catch (error) {
-    showMessage("verifyMessage", error.message || "بررسی کد ناموفق بود.", "error");
-    await refreshDashboard();
-  } finally {
-    button.disabled = false;
+  function setResult(node, message, good = false) {
+    node.textContent = message;
+    node.className = `result-box ${good ? "ok" : ""}`;
   }
-});
-$("refreshBtn").addEventListener("click", refreshDashboard);
-$("clearBtn").addEventListener("click", async () => {
-  if (!window.confirm("تمام گزارش‌ها و کدهای آزمایشی پاک شوند؟")) return;
-  try {
-    const { data } = await api("/api/events/clear", { method: "POST", body: "{}" });
-    if (!data.ok) throw new Error(data.error);
-    showMessage("requestMessage", "", "");
-    showMessage("verifyMessage", "", "");
-    $("demoCodeBox").classList.add("hidden");
-    await refreshDashboard();
-    toast(data.message);
-  } catch (error) {
-    toast(error.message || "پاک‌سازی ناموفق بود.");
+  function safeText(value) { return String(value ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
+
+  async function refreshStatus() {
+    try {
+      const data = await api("/api/status");
+      $("connectionLabel").textContent = "Backend متصل";
+      $("backendStatus").textContent = "فعال";
+      $("backendStatus").className = "ok";
+      $("healthList").innerHTML = `<div class="health-row"><span>Flask Backend</span><b class="ok">● متصل</b></div><div class="health-row"><span>محیط Python</span><b class="ok">● فعال</b></div><div class="health-row"><span>شبیه‌ساز OTP</span><b class="ok">● آماده</b></div><div class="health-row"><span>ارسال پیامک واقعی</span><b class="warn">● غیرفعال</b></div>`;
+      return data;
+    } catch (error) {
+      $("connectionLabel").textContent = "Backend در دسترس نیست";
+      $("backendStatus").textContent = "قطع";
+      $("backendStatus").className = "bad";
+      $("healthList").innerHTML = `<div class="health-row"><span>اتصال Backend</span><b class="bad">● ناموفق</b></div>`;
+      logBrowserError(error.message);
+    }
   }
-});
-$("testId").addEventListener("input", (event) => {
-  event.target.value = event.target.value.toUpperCase().replace(/[^A-Z0-9-]/g, "").slice(0, 9);
-});
-$("verifyCode").addEventListener("input", (event) => {
-  event.target.value = event.target.value.replace(/\D/g, "").slice(0, 6);
-});
-document.querySelectorAll(".nav-link").forEach(link => {
-  link.addEventListener("click", () => {
-    document.querySelectorAll(".nav-link").forEach(item => item.classList.remove("active"));
-    link.classList.add("active");
+  async function loadEvents() {
+    try {
+      const data = await api("/api/events");
+      const html = data.events.length ? data.events.map(e =>
+        `<div class="event-row"><span>${safeText(e.time)} · ${safeText(e.message)}</span><b class="${e.level === "error" ? "bad" : e.level === "warning" ? "warn" : "ok"}">${safeText(e.level)}</b></div>`
+      ).join("") : '<p class="muted">هنوز رویدادی ثبت نشده است.</p>';
+      $("allEvents").innerHTML = html;
+      $("recentEvents").innerHTML = html.split("</div>").slice(0, 3).join("</div>");
+      $("errorCount").textContent = data.events.filter(e => e.level === "error").length;
+    } catch (error) { logBrowserError(error.message); }
+  }
+  async function runDiagnostics() {
+    $("backendChecks").innerHTML = '<p class="muted">در حال بررسی...</p>';
+    try {
+      const data = await api("/api/debug");
+      $("backendChecks").innerHTML = data.checks.map(c =>
+        `<div class="health-row"><span>${safeText(c.name)}</span><b class="${c.status === "OK" ? "ok" : "warn"}">${safeText(c.status)}</b></div>`
+      ).join("");
+    } catch (error) {
+      $("backendChecks").innerHTML = `<div class="health-row"><span>Backend</span><b class="bad">${safeText(error.message)}</b></div>`;
+    }
+    $("frontendChecks").innerHTML = `<div class="health-row"><span>JavaScript</span><b class="ok">فعال</b></div><div class="health-row"><span>DOM</span><b class="ok">بارگذاری شد</b></div><div class="health-row"><span>Fetch API</span><b class="ok">${typeof fetch === "function" ? "موجود" : "ناموجود"}</b></div><div class="health-row"><span>خطاهای ثبت‌شده</span><b class="${browserErrors.length ? "warn" : "ok"}">${browserErrors.length}</b></div>`;
+  }
+  function logBrowserError(message) {
+    const clean = String(message).slice(0, 300);
+    browserErrors.unshift(`${new Date().toLocaleTimeString("fa-IR")} | ${clean}`);
+    browserErrors = browserErrors.slice(0, 30);
+    if ($("browserConsole")) $("browserConsole").textContent = browserErrors.join("\n") || "بدون خطا";
+  }
+  window.addEventListener("error", event => logBrowserError(`${event.message} (${event.filename}:${event.lineno})`));
+  window.addEventListener("unhandledrejection", event => logBrowserError(`Promise: ${event.reason?.message || event.reason}`));
+
+  $("createOtp").addEventListener("click", async () => {
+    const test_id = $("testId").value.trim();
+    const service = $("service").value;
+    setResult($("otpResult"), "در حال تولید کد...");
+    try {
+      const data = await api("/api/otp/create", {method:"POST", headers:{"X-CSRF-Token":csrf}, body:JSON.stringify({test_id, service})});
+      $("otpResult").innerHTML = `<span class="code-value">${safeText(data.demo_code)}</span><p>${safeText(data.notice)}<br>اعتبار: ${data.expires_in} ثانیه</p>`;
+      toast("کد آزمایشی ساخته شد.");
+      loadEvents();
+    } catch (error) { setResult($("otpResult"), error.message); logBrowserError(error.message); }
   });
-});
-refreshDashboard();
+  $("verifyOtp").addEventListener("click", async () => {
+    const payload = {test_id:$("testId").value.trim(), service:$("service").value, code:$("verifyCode").value.trim()};
+    setResult($("verifyResult"), "در حال بررسی...");
+    try {
+      const data = await api("/api/otp/verify", {method:"POST", headers:{"X-CSRF-Token":csrf}, body:JSON.stringify(payload)});
+      setResult($("verifyResult"), data.message, true);
+      toast("اعتبارسنجی موفق بود.");
+      loadEvents();
+    } catch (error) { setResult($("verifyResult"), error.message); logBrowserError(error.message); }
+  });
+  $("runBackendCheck").addEventListener("click", runDiagnostics);
+  $("refreshEvents").addEventListener("click", loadEvents);
+  $("clearConsole").addEventListener("click", () => { browserErrors = []; $("browserConsole").textContent = "نمایش کنسول پاک شد."; runDiagnostics(); });
+
+  refreshStatus();
+  loadEvents();
+  window.setInterval(loadEvents, 12000);
+})();

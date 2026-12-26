@@ -3,135 +3,110 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#07110d">
-  <meta name="description" content="آزمایشگاه آموزشی و شبیه‌ساز امن OTP">
-  <title>SALEH OTP Security Lab</title>
-<link rel="stylesheet" href="style.css">
-<script defer src="app.js"></script>
+  <meta name="theme-color" content="#080d0b">
+  <title>SALEH SECURITY LAB</title>
+  <link rel="stylesheet" href="/style.css">
+  <script defer src="/app.js"></script>
 </head>
-<body data-csrf="{{ csrf_token }}">
-  <div class="app-shell">
-    <aside class="sidebar">
+<body>
+  <div class="shell">
+    <aside class="sidebar" id="sidebar">
       <div class="brand">
         <div class="brand-mark">S</div>
-        <div>
-          <strong>SALEH <span>LAB</span></strong>
-          <small>OTP SECURITY CENTER</small>
-        </div>
+        <div><strong>SALEH SECURITY</strong><small>SECURITY LAB · V1.0</small></div>
       </div>
-      <nav class="nav">
-        <a class="nav-link active" href="#dashboard"><span>▦</span> داشبورد</a>
-        <a class="nav-link" href="#simulator"><span>⌁</span> شبیه‌ساز OTP</a>
-        <a class="nav-link" href="#events"><span>≡</span> گزارش رویدادها</a>
-        <a class="nav-link" href="#security"><span>⬡</span> اصول امنیتی</a>
+      <nav class="nav" aria-label="منوی اصلی">
+        <button class="nav-item active" data-page="dashboard"><span>▦</span> داشبورد</button>
+        <button class="nav-item" data-page="modules"><span>▧</span> مدیریت ماژول‌ها</button>
+        <button class="nav-item" data-page="otp"><span>⬡</span> آزمایشگاه OTP</button>
+        <button class="nav-item" data-page="debug"><span>⌘</span> مرکز دیباگ</button>
+        <button class="nav-item" data-page="logs"><span>≡</span> گزارش فعالیت‌ها</button>
+        <button class="nav-item" data-page="settings"><span>⚙</span> تنظیمات</button>
       </nav>
-      <div class="sidebar-bottom">
-        <div class="status-line"><i></i> موتور شبیه‌سازی فعال</div>
-        <small>نسخه 1.0.0 · محیط آموزشی</small>
-      </div>
+      <div class="sidebar-foot"><span class="pulse"></span> محیط آزمایش امن</div>
     </aside>
 
-    <main class="main-content">
+    <main class="main">
       <header class="topbar">
-        <div>
-          <p class="eyebrow">SECURITY / TRAINING ENVIRONMENT</p>
-          <h1>مرکز آزمایش امنیت OTP</h1>
-          <p class="muted">رفتار کدهای یک‌بارمصرف را در یک محیط کاملاً ساختگی بررسی کن.</p>
-        </div>
-        <div class="top-actions">
-          <span class="environment"><i></i> محیط آزمایشی</span>
-          <div class="avatar">S</div>
-        </div>
+        <button class="menu-toggle" id="menuToggle" aria-label="باز کردن منو">☰</button>
+        <div><span class="eyebrow">CONTROL CENTER</span><strong id="pageHeading">داشبورد</strong></div>
+        <div class="top-status"><span class="pulse"></span><span id="connectionLabel">در حال بررسی...</span></div>
       </header>
 
-      <section class="warning-banner">
-        <span class="warning-icon">!</span>
-        <div><strong>حالت شبیه‌سازی فعال است</strong><p>هیچ پیامک واقعی ارسال نمی‌شود و هیچ سرویس بیرونی فراخوانی نمی‌شود. فقط از شناسه‌های TEST استفاده کن.</p></div>
-      </section>
-
-      <section id="dashboard" class="section">
-        <div class="section-heading">
-          <div><p class="eyebrow">OVERVIEW</p><h2>نمای کلی آزمایشگاه</h2></div>
-          <button class="btn btn-ghost" id="refreshBtn" type="button">↻ به‌روزرسانی</button>
-        </div>
+      <section class="page active" id="page-dashboard">
+        <div class="welcome"><div><span class="eyebrow">SYSTEM OVERVIEW</span><h1>داشبورد مدیریت</h1><p>وضعیت بخش‌های اصلی آزمایشگاه را از یک صفحه بررسی کن.</p></div><div class="welcome-icon">⌬</div></div>
         <div class="stats-grid">
-          <article class="stat-card"><span>کل رویدادها</span><strong id="totalStat">۰</strong><small>ثبت‌شده در آزمایشگاه</small></article>
-          <article class="stat-card"><span>عملیات موفق</span><strong id="successStat">۰</strong><small>درخواست یا تأیید موفق</small></article>
-          <article class="stat-card"><span>عملیات ناموفق</span><strong id="failedStat">۰</strong><small>شامل محدودیت و کد اشتباه</small></article>
-          <article class="stat-card"><span>کدهای فعال</span><strong id="activeStat">۰</strong><small>هنوز منقضی یا مصرف نشده</small></article>
+          <article class="stat-card"><span>وضعیت Backend</span><strong id="backendStatus">در حال بررسی</strong><small>اتصال برنامه پایتون</small></article>
+          <article class="stat-card"><span>ماژول‌های نمونه</span><strong>۳ بخش</strong><small>شبیه‌ساز، گزارش و دیباگ</small></article>
+          <article class="stat-card"><span>خطاهای ثبت‌شده</span><strong id="errorCount">۰</strong><small>بر اساس رویدادهای همین اجرا</small></article>
+          <article class="stat-card"><span>ارسال پیامک واقعی</span><strong class="muted-value">غیرفعال</strong><small>شبیه‌ساز مستقل و آفلاین از سرویس پیامک</small></article>
+        </div>
+        <div class="two-col">
+          <article class="panel"><div class="panel-head"><h2>سلامت اجزا</h2><span class="tag green">بررسی زنده</span></div><div id="healthList" class="health-list"><p class="muted">در حال دریافت وضعیت...</p></div></article>
+          <article class="panel"><div class="panel-head"><h2>آخرین رویدادها</h2><button class="text-button" data-go="logs">مشاهده همه</button></div><div id="recentEvents" class="event-list"><p class="muted">هنوز رویدادی ثبت نشده است.</p></div></article>
         </div>
       </section>
 
-      <section id="simulator" class="section">
-        <div class="section-heading">
-          <div><p class="eyebrow">OTP PLAYGROUND</p><h2>شبیه‌ساز کد یک‌بارمصرف</h2></div>
-          <span class="pill">LOCAL SIMULATION</span>
+      <section class="page" id="page-modules">
+        <div class="section-heading"><span class="eyebrow">EXTENSIONS</span><h1>مدیریت ماژول‌ها</h1><p>وضعیت ماژول‌های امن و آزمایشی پروژه.</p></div>
+        <div class="module-grid">
+          <article class="panel module-card"><div class="module-icon">Py</div><div><h2>Python Module Placeholder</h2><p>جایگاه توسعه ماژول پایتون؛ اجرای خودکار کدهای ناشناس در این نسخه فعال نیست.</p><span class="tag amber">محل توسعه</span></div></article>
+          <article class="panel module-card"><div class="module-icon">OTP</div><div><h2>OTP Simulator</h2><p>تولید و بررسی کدهای ساختگی در محیط آزمایش محلی.</p><span class="tag green">آماده</span></div></article>
+          <article class="panel module-card"><div class="module-icon">LOG</div><div><h2>Event Logger</h2><p>ثبت رخدادهای برنامه و نمایش گزارش‌های قابل بررسی.</p><span class="tag green">آماده</span></div></article>
         </div>
-        <div class="simulator-grid">
-          <article class="panel simulator-panel">
-            <div class="panel-title"><div class="panel-icon">⌘</div><div><h3>ساخت کد آزمایشی</h3><p>یک شناسه و سرویس ساختگی انتخاب کن.</p></div></div>
-            <label for="testId">شناسه آزمایشی</label>
-            <input id="testId" type="text" value="TEST-0001" maxlength="9" autocomplete="off" spellcheck="false">
-            <small class="field-help">فقط قالب TEST-0001 تا TEST-9999 پذیرفته می‌شود.</small>
-            <label for="serviceId">سرویس شبیه‌سازی</label>
-            <select id="serviceId">
-              {% for key, name in services.items() %}
-              <option value="{{ key }}">{{ name }}</option>
-              {% endfor %}
-            </select>
-            <button class="btn btn-primary full-width" id="requestBtn" type="button">ساخت کد آزمایشی <span>→</span></button>
-            <div id="requestMessage" class="message" aria-live="polite"></div>
-            <div id="demoCodeBox" class="code-box hidden">
-              <span>کد نمایشی (فقط برای تمرین)</span>
-              <strong id="demoCode">------</strong>
-              <small id="expiryText">اعتبار: ۳ دقیقه</small>
-            </div>
-          </article>
+        <div class="notice"><strong>نکته امنیتی</strong><p>فایل‌های پایتون را فقط پس از بررسی دستی اجرا کن. این پنل عمداً قابلیت اجرای دلخواه فایل یا اتصال به سرویس‌های ارسال انبوه OTP را ندارد.</p></div>
+      </section>
 
-          <article class="panel verify-panel">
-            <div class="panel-title"><div class="panel-icon">✓</div><div><h3>بررسی کد</h3><p>کد شبیه‌سازی‌شده را تأیید کن.</p></div></div>
-            <label for="verifyCode">کد شش‌رقمی</label>
-            <input id="verifyCode" type="text" inputmode="numeric" maxlength="6" placeholder="مثلاً 123456" autocomplete="one-time-code">
-            <div class="verify-note"><span>i</span><p>کد پس از استفاده قابل استفاده مجدد نیست و پس از ۳ دقیقه منقضی می‌شود.</p></div>
-            <button class="btn btn-secondary full-width" id="verifyBtn" type="button">تأیید کد <span>✓</span></button>
-            <div id="verifyMessage" class="message" aria-live="polite"></div>
-            <div class="mini-metrics">
-              <div><strong>۳</strong><span>درخواست در دقیقه</span></div>
-              <div><strong>۱۰</strong><span>درخواست در ساعت</span></div>
-              <div><strong>۱۸۰</strong><span>ثانیه اعتبار کد</span></div>
-            </div>
+      <section class="page" id="page-otp">
+        <div class="section-heading"><span class="eyebrow">SAFE TEST ENVIRONMENT</span><h1>آزمایشگاه OTP</h1><p>کدهای یک‌بارمصرف ساختگی تولید و اعتبارسنجی می‌شوند؛ هیچ پیامکی ارسال نمی‌شود.</p></div>
+        <div class="two-col otp-layout">
+          <article class="panel">
+            <h2>ساخت کد آزمایشی</h2>
+            <label for="testId">شناسه آزمایشی</label><input id="testId" value="TEST-0001" maxlength="24" autocomplete="off">
+            <label for="service">سرویس نمایشی</label><select id="service"><option value="shop-demo">فروشگاه آزمایشی</option><option value="school-demo">مدرسه آزمایشی</option><option value="bank-demo">بانک نمایشی</option><option value="social-demo">شبکه اجتماعی آزمایشی</option></select>
+            <button class="primary-button" id="createOtp">تولید کد ساختگی</button>
+            <div class="result-box" id="otpResult"><span class="muted">کد تولیدشده اینجا نمایش داده می‌شود.</span></div>
+          </article>
+          <article class="panel">
+            <h2>بررسی کد</h2>
+            <label for="verifyCode">کد شش‌رقمی</label><input id="verifyCode" inputmode="numeric" maxlength="6" placeholder="مثلاً 123456">
+            <button class="secondary-button" id="verifyOtp">اعتبارسنجی کد</button>
+            <div class="result-box" id="verifyResult"><span class="muted">نتیجه اعتبارسنجی اینجا نمایش داده می‌شود.</span></div>
+            <div class="notice compact"><strong>محدودیت آزمایش</strong><p>حداکثر ۵ درخواست در هر ۶۰ ثانیه برای هر شناسه و سرویس.</p></div>
           </article>
         </div>
       </section>
 
-      <section id="events" class="section">
-        <div class="section-heading">
-          <div><p class="eyebrow">ACTIVITY LOG</p><h2>آخرین رویدادها</h2></div>
-          <button class="btn btn-danger-ghost" id="clearBtn" type="button">پاک‌کردن گزارش‌ها</button>
+      <section class="page" id="page-debug">
+        <div class="section-heading"><span class="eyebrow">DIAGNOSTICS</span><h1>مرکز دیباگ</h1><p>وضعیت Backend و خطاهای سمت مرورگر را بررسی کن.</p></div>
+        <div class="debug-grid">
+          <article class="panel"><div class="panel-head"><h2>بررسی Python / Backend</h2><button class="small-button" id="runBackendCheck">بررسی مجدد</button></div><div id="backendChecks" class="health-list"></div></article>
+          <article class="panel"><div class="panel-head"><h2>وضعیت Frontend</h2><span class="tag green">فعال</span></div><div id="frontendChecks" class="health-list"></div></article>
         </div>
-        <div class="panel table-panel">
-          <div class="table-wrap">
-            <table>
-              <thead><tr><th>زمان</th><th>شناسه</th><th>سرویس</th><th>رویداد</th><th>وضعیت</th><th>جزئیات</th></tr></thead>
-              <tbody id="eventsBody"><tr><td colspan="6" class="empty">هنوز رویدادی ثبت نشده است.</td></tr></tbody>
-            </table>
-          </div>
-        </div>
+        <article class="panel console-panel"><div class="panel-head"><h2>کنسول خطاهای مرورگر</h2><button class="text-button" id="clearConsole">پاک‌کردن نمایش</button></div><pre id="browserConsole">آماده دریافت گزارش خطا...</pre></article>
+        <div class="notice"><strong>حفاظت از اطلاعات</strong><p>گزارش‌ها نباید شامل رمز عبور، توکن، کوکی یا اطلاعات خصوصی کاربران باشند. خطاهای سمت سرور در فایل logs/app.log ثبت می‌شوند.</p></div>
       </section>
 
-      <section id="security" class="section">
-        <div class="section-heading"><div><p class="eyebrow">SECURITY NOTES</p><h2>اصول امنیتی در این آزمایشگاه</h2></div></div>
-        <div class="security-grid">
-          <article class="security-card"><b>01</b><h3>محدودیت نرخ درخواست</h3><p>برای هر شناسه و سرویس، تعداد درخواست‌ها در بازه‌های زمانی محدود می‌شود.</p></article>
-          <article class="security-card"><b>02</b><h3>کد یک‌بارمصرف</h3><p>پس از تأیید موفق، کد مصرف‌شده محسوب می‌شود و دوباره پذیرفته نمی‌شود.</p></article>
-          <article class="security-card"><b>03</b><h3>انقضای خودکار</h3><p>کدهای آزمایشی پس از ۱۸۰ ثانیه اعتبار خود را از دست می‌دهند.</p></article>
-          <article class="security-card"><b>04</b><h3>ثبت رویداد</h3><p>نتیجه درخواست‌ها و بررسی‌ها برای تحلیل رفتار سامانه ثبت می‌شود.</p></article>
-        </div>
+      <section class="page" id="page-logs">
+        <div class="section-heading"><span class="eyebrow">EVENT HISTORY</span><h1>گزارش فعالیت‌ها</h1><p>رویدادهای همین اجرای برنامه.</p></div>
+        <article class="panel"><div class="panel-head"><h2>رخدادهای اخیر</h2><button class="small-button" id="refreshEvents">به‌روزرسانی</button></div><div id="allEvents" class="event-list"><p class="muted">در حال بارگذاری...</p></div></article>
       </section>
 
-      <footer class="footer"><span>SALEH OTP SECURITY LAB</span><span>ساخته‌شده برای آموزش و آزمایش امن</span></footer>
+      <section class="page" id="page-settings">
+        <div class="section-heading"><span class="eyebrow">CONFIGURATION</span><h1>تنظیمات</h1><p>اطلاعات پایه و نحوه اجرای برنامه.</p></div>
+        <article class="panel settings-list">
+          <div><div><strong>نام برنامه</strong><small>SALEH SECURITY LAB</small></div><span class="tag green">ثابت</span></div>
+          <div><div><strong>حالت اجرا</strong><small>قابل اجرا به‌صورت محلی یا میزبانی آنلاین</small></div><span class="tag blue">Local + Online</span></div>
+          <div><div><strong>ذخیره‌سازی</strong><small>رخدادهای جاری در حافظه و خطاهای سرور در logs/app.log</small></div><span class="tag amber">نسخه پایه</span></div>
+          <div><div><strong>ارسال پیامک واقعی</strong><small>در این پروژه پیاده‌سازی نشده است.</small></div><span class="tag gray">غیرفعال</span></div>
+        </article>
+        <div class="notice"><strong>تنظیم SECRET_KEY</strong><p>برای میزبانی آنلاین، یک مقدار تصادفی و محرمانه برای متغیر محیطی SECRET_KEY در تنظیمات میزبان قرار بده. آن را داخل GitHub منتشر نکن.</p></div>
+      </section>
+
+      <footer>SALEH SECURITY LAB <span>نسخه ۱.۰ · محیط آزمایش امن</span></footer>
     </main>
   </div>
-  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <meta name="csrf-token" content="{{ csrf_token }}">
 </body>
 </html>

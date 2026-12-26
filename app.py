@@ -1,226 +1,89 @@
+"""
+SALEH SECURITY LAB
+Local + online Flask application.
+Safe OTP simulator only: no real SMS delivery or third-party OTP requests.
+"""
+from __future__ import annotations
 
+import logging
 import os
-import re
-import hmac
-import time
 import secrets
-import sqlite3
-import hashlib
+import time
+import traceback
+from collections import defaultdict, deque
 from datetime import datetime, timezone
-from functools import wraps
+from pathlib import Path
 
-from flask import Flask, render_template, request, jsonify, session, g, send_from_directory
+from flask import Flask, jsonify, render_template, request, send_from_directory, session
+from werkzeug.exceptions import HTTPException
 
-BASE_DIR = os.path.abspath(os.path.dirname(__file__))
-DATABASE = os.path.join(BASE_DIR, "lab.db")
+BASE_DIR = Path(__file__).resolve().parent
+LOG_DIR = BASE_DIR / "logs"
+LOG_DIR.mkdir(exist_ok=True)
 
-SERVICES = {
-    "shop-demo": "فروشگاه آزمایشی",
-    "school-demo": "سامانه آموزشی آزمایشی",
-    "bank-demo": "بانک شبیه‌سازی‌شده",
-    "social-demo": "شبکه اجتماعی آزمایشی",
-}
-
-TEST_ID_RE = re.compile(r"^TEST-[0-9]{4}$")
-CODE_TTL_SECONDS = 180
-MAX_REQUESTS_PER_MINUTE = 3
-MAX_REQUESTS_PER_HOUR = 10
-
-app = Flask(
-    __name__,
-    template_folder=BASE_DIR,
-    static_folder=None
+logging.basicConfig(
+    filename=LOG_DIR / "app.log",
+    level=logging.INFO,
+    format="%(asctime)s %(levelname)s %(message)s",
 )
+logger = logging.getLogger("saleh_security_lab")
 
+app = Flask(__name__, template_folder=str(BASE_DIR), static_folder=None)
+app.secret_key = os.environ.get("SECRET_KEY") or secrets.token_hex(32)
 app.config.update(
-    SECRET_KEY=os.environ.get(
-        "FLASK_SECRET_KEY",
-        "CHANGE-THIS-SECRET-KEY-BEFORE-DEPLOYMENT"
-    ),
     SESSION_COOKIE_HTTPONLY=True,
     SESSION_COOKIE_SAMESITE="Lax",
     SESSION_COOKIE_SECURE=os.environ.get("COOKIE_SECURE", "0") == "1",
-    MAX_CONTENT_LENGTH=16 * 1024,
+    MAX_CONTENT_LENGTH=32 * 1024,
 )
 
-
-def utc_now():
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
-
-
-def get_db():
-    if "db" not in g:
-        g.db = sqlite3.connect(DATABASE)
-        g.db.row_factory = sqlite3.Row
-    return g.db
+OTP_STORE = {}
+EVENTS = deque(maxlen=150)
+REQUESTS = defaultdict(deque)
+OTP_TTL_SECONDS = 180
+RATE_LIMIT = 5
+RATE_WINDOW = 60
 
 
-@app.teardown_appcontext
-def close_db(error=None):
-    db = g.pop("db", None)
-    if db is not None:
-        db.close()
+def add_event(level: str, message: str, category: str = "system") -> None:
+    safe_message = str(message)[:240]
+    EVENTS.appendleft({
+        "time": datetime.now(timezone.utc).astimezone().strftime("%H:%M:%S"),
+        "level": level,
+        "message": safe_message,
+        "category": category,
+    })
+    getattr(logger, "warning" if level == "warning" else "info")(safe_message)
 
 
-def init_db():
-    db = sqlite3.connect(DATABASE)
-
-    db.executescript("""
-        CREATE TABLE IF NOT EXISTS events (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            created_at TEXT NOT NULL,
-            test_id TEXT NOT NULL,
-            service_id TEXT NOT NULL,
-            event_type TEXT NOT NULL,
-            result TEXT NOT NULL,
-            detail TEXT NOT NULL
-        );
-
-        CREATE TABLE IF NOT EXISTS otp_sessions (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            created_at REAL NOT NULL,
-            expires_at REAL NOT NULL,
-            test_id TEXT NOT NULL,
-            service_id TEXT NOT NULL,
-            code_hash TEXT NOT NULL,
-            consumed INTEGER NOT NULL DEFAULT 0
-        );
-
-        CREATE INDEX IF NOT EXISTS idx_events_created
-        ON events(created_at);
-
-        CREATE INDEX IF NOT EXISTS idx_otp_lookup
-        ON otp_sessions(test_id, service_id, created_at);
-    """)
-
-    db.commit()
-    db.close()
-
-
-def log_event(test_id, service_id, event_type, result, detail):
-    db = get_db()
-
-    db.execute(
-        """
-        INSERT INTO events(
-            created_at,
-            test_id,
-            service_id,
-            event_type,
-            result,
-            detail
-        )
-        VALUES (?, ?, ?, ?, ?, ?)
-        """,
-        (
-            utc_now(),
-            test_id,
-            service_id,
-            event_type,
-            result,
-            detail[:180]
-        )
-    )
-
-    db.commit()
-
-
-def csrf_required(fn):
-    @wraps(fn)
-    def wrapper(*args, **kwargs):
-        token = request.headers.get("X-CSRF-Token", "")
-        expected = session.get("csrf_token", "")
-
-        if not expected or not hmac.compare_digest(token, expected):
-            return jsonify({
-                "ok": False,
-                "error": "درخواست معتبر نیست؛ صفحه را تازه‌سازی کنید."
-            }), 403
-
-        return fn(*args, **kwargs)
-
-    return wrapper
-
-
-def validate_payload(data):
-    if not isinstance(data, dict):
-        return None, None, "ساختار درخواست معتبر نیست."
-
-    test_id = str(data.get("test_id", "")).strip().upper()
-    service_id = str(data.get("service_id", "")).strip()
-
-    if not TEST_ID_RE.fullmatch(test_id):
-        return None, None, "شناسه باید در قالب TEST-0001 باشد."
-
-    if service_id not in SERVICES:
-        return None, None, "سرویس آزمایشی معتبر نیست."
-
-    return test_id, service_id, None
-
-
-def enforce_limits(test_id, service_id):
-    now = time.time()
-    db = get_db()
-
-    minute_count = db.execute(
-        """
-        SELECT COUNT(*) FROM otp_sessions
-        WHERE test_id=? AND service_id=? AND created_at>=?
-        """,
-        (test_id, service_id, now - 60)
-    ).fetchone()[0]
-
-    hour_count = db.execute(
-        """
-        SELECT COUNT(*) FROM otp_sessions
-        WHERE test_id=? AND service_id=? AND created_at>=?
-        """,
-        (test_id, service_id, now - 3600)
-    ).fetchone()[0]
-
-    if minute_count >= MAX_REQUESTS_PER_MINUTE:
-        return "حداکثر ۳ درخواست در هر دقیقه مجاز است."
-
-    if hour_count >= MAX_REQUESTS_PER_HOUR:
-        return "حداکثر ۱۰ درخواست در هر ساعت مجاز است."
-
-    return None
-
-
-@app.before_request
-def ensure_csrf():
+def csrf_token() -> str:
     if "csrf_token" not in session:
-        session["csrf_token"] = secrets.token_urlsafe(32)
+        session["csrf_token"] = secrets.token_urlsafe(24)
+    return session["csrf_token"]
+
+
+@app.context_processor
+def inject_csrf():
+    return {"csrf_token": csrf_token()}
 
 
 @app.after_request
 def security_headers(response):
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
-    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
-
+    response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
     response.headers["Content-Security-Policy"] = (
-        "default-src 'self'; "
-        "style-src 'self'; "
-        "script-src 'self'; "
-        "img-src 'self' data:; "
-        "connect-src 'self'; "
-        "object-src 'none'; "
-        "base-uri 'self'; "
-        "frame-ancestors 'none'; "
-        "form-action 'self'"
+        "default-src 'self'; style-src 'self'; script-src 'self'; "
+        "img-src 'self' data:; connect-src 'self'; object-src 'none'; "
+        "base-uri 'self'; frame-ancestors 'none'"
     )
-
     return response
 
 
 @app.get("/")
 def index():
-    return render_template(
-        "index.html",
-        csrf_token=session["csrf_token"],
-        services=SERVICES
-    )
+    return render_template("index.html")
 
 
 @app.get("/style.css")
@@ -233,288 +96,111 @@ def javascript():
     return send_from_directory(BASE_DIR, "app.js")
 
 
-@app.get("/api/stats")
-def stats():
-    db = get_db()
-
-    total = db.execute(
-        "SELECT COUNT(*) FROM events"
-    ).fetchone()[0]
-
-    successful = db.execute(
-        "SELECT COUNT(*) FROM events WHERE result='success'"
-    ).fetchone()[0]
-
-    failed = db.execute(
-        "SELECT COUNT(*) FROM events WHERE result='failed'"
-    ).fetchone()[0]
-
-    active_codes = db.execute(
-        """
-        SELECT COUNT(*) FROM otp_sessions
-        WHERE consumed=0 AND expires_at>?
-        """,
-        (time.time(),)
-    ).fetchone()[0]
-
-    recent = db.execute(
-        """
-        SELECT created_at, test_id, service_id,
-        event_type, result, detail
-        FROM events
-        ORDER BY id DESC
-        LIMIT 12
-        """
-    ).fetchall()
-
+@app.get("/api/status")
+def status():
     return jsonify({
         "ok": True,
-        "stats": {
-            "total": total,
-            "successful": successful,
-            "failed": failed,
-            "active_codes": active_codes
-        },
-        "recent": [dict(row) for row in recent],
-        "services": SERVICES
+        "application": "SALEH SECURITY LAB",
+        "mode": "safe-simulator",
+        "python": True,
+        "timestamp": datetime.now(timezone.utc).isoformat(),
     })
 
 
-@app.post("/api/otp/request")
-@csrf_required
-def request_otp():
+def check_csrf():
+    supplied = request.headers.get("X-CSRF-Token", "")
+    expected = session.get("csrf_token", "")
+    return bool(supplied and expected and secrets.compare_digest(supplied, expected))
+
+
+@app.post("/api/otp/create")
+def create_otp():
+    if not check_csrf():
+        return jsonify({"ok": False, "error": "درخواست معتبر نیست؛ صفحه را تازه‌سازی کنید."}), 403
+
     data = request.get_json(silent=True) or {}
+    test_id = str(data.get("test_id", "")).strip().upper()
+    service = str(data.get("service", "")).strip().lower()
 
-    test_id, service_id, error = validate_payload(data)
-
-    if error:
-        return jsonify({"ok": False, "error": error}), 400
-
-    limit_error = enforce_limits(test_id, service_id)
-
-    if limit_error:
-        log_event(
-            test_id,
-            service_id,
-            "OTP_REQUEST",
-            "failed",
-            "rate_limit"
-        )
-
-        return jsonify({
-            "ok": False,
-            "error": limit_error
-        }), 429
-
-    # فقط تولید کد آزمایشی؛ هیچ پیامکی ارسال نمی‌شود.
-    code = f"{secrets.randbelow(1000000):06d}"
-
-    code_hash = hashlib.sha256(
-        code.encode("utf-8")
-    ).hexdigest()
+    if not test_id.startswith("TEST-") or len(test_id) > 24:
+        return jsonify({"ok": False, "error": "شناسه آزمایشی باید با TEST- شروع شود."}), 400
+    if service not in {"shop-demo", "school-demo", "bank-demo", "social-demo"}:
+        return jsonify({"ok": False, "error": "سرویس آزمایشی نامعتبر است."}), 400
 
     now = time.time()
-    db = get_db()
+    bucket = REQUESTS[(test_id, service)]
+    while bucket and now - bucket[0] > RATE_WINDOW:
+        bucket.popleft()
+    if len(bucket) >= RATE_LIMIT:
+        add_event("warning", f"محدودیت آزمایش برای {test_id}", "rate-limit")
+        return jsonify({"ok": False, "error": "محدودیت آزمایش: کمی بعد دوباره تلاش کنید."}), 429
+    bucket.append(now)
 
-    db.execute(
-        """
-        UPDATE otp_sessions
-        SET consumed=1
-        WHERE test_id=? AND service_id=? AND consumed=0
-        """,
-        (test_id, service_id)
-    )
-
-    db.execute(
-        """
-        INSERT INTO otp_sessions(
-            created_at,
-            expires_at,
-            test_id,
-            service_id,
-            code_hash
-        )
-        VALUES (?, ?, ?, ?, ?)
-        """,
-        (
-            now,
-            now + CODE_TTL_SECONDS,
-            test_id,
-            service_id,
-            code_hash
-        )
-    )
-
-    db.commit()
-
-    log_event(
-        test_id,
-        service_id,
-        "OTP_REQUEST",
-        "success",
-        "simulated_only"
-    )
-
+    code = f"{secrets.randbelow(1_000_000):06d}"
+    OTP_STORE[(test_id, service)] = {"code": code, "expires": now + OTP_TTL_SECONDS}
+    add_event("success", f"کد ساختگی برای {test_id} در {service} ساخته شد.", "otp")
     return jsonify({
         "ok": True,
-        "message": "کد آزمایشی ساخته شد؛ پیامکی ارسال نشده است.",
+        "test_id": test_id,
+        "service": service,
         "demo_code": code,
-        "expires_in": CODE_TTL_SECONDS
+        "expires_in": OTP_TTL_SECONDS,
+        "notice": "این کد فقط داخل شبیه‌ساز است و پیامکی ارسال نشده است.",
     })
 
 
 @app.post("/api/otp/verify")
-@csrf_required
 def verify_otp():
+    if not check_csrf():
+        return jsonify({"ok": False, "error": "درخواست معتبر نیست؛ صفحه را تازه‌سازی کنید."}), 403
+
     data = request.get_json(silent=True) or {}
-
-    test_id, service_id, error = validate_payload(data)
-
-    if error:
-        return jsonify({"ok": False, "error": error}), 400
-
+    test_id = str(data.get("test_id", "")).strip().upper()
+    service = str(data.get("service", "")).strip().lower()
     code = str(data.get("code", "")).strip()
+    record = OTP_STORE.get((test_id, service))
 
-    if not re.fullmatch(r"[0-9]{6}", code):
-        return jsonify({
-            "ok": False,
-            "error": "کد باید دقیقاً ۶ رقم باشد."
-        }), 400
+    if not record or time.time() > record["expires"]:
+        return jsonify({"ok": False, "error": "کد وجود ندارد یا منقضی شده است."}), 400
 
-    db = get_db()
+    if not secrets.compare_digest(code, record["code"]):
+        add_event("warning", f"کد نادرست برای {test_id}", "otp")
+        return jsonify({"ok": False, "error": "کد واردشده صحیح نیست."}), 400
 
-    row = db.execute(
-        """
-        SELECT id, code_hash, expires_at, consumed
-        FROM otp_sessions
-        WHERE test_id=? AND service_id=?
-        ORDER BY id DESC
-        LIMIT 1
-        """,
-        (test_id, service_id)
-    ).fetchone()
-
-    if (
-        not row
-        or row["consumed"]
-        or row["expires_at"] < time.time()
-    ):
-        log_event(
-            test_id,
-            service_id,
-            "OTP_VERIFY",
-            "failed",
-            "missing_expired_or_used"
-        )
-
-        return jsonify({
-            "ok": False,
-            "error": "کد وجود ندارد، منقضی شده یا قبلاً استفاده شده است."
-        }), 400
-
-    supplied_hash = hashlib.sha256(
-        code.encode("utf-8")
-    ).hexdigest()
-
-    if not hmac.compare_digest(
-        supplied_hash,
-        row["code_hash"]
-    ):
-        log_event(
-            test_id,
-            service_id,
-            "OTP_VERIFY",
-            "failed",
-            "incorrect_code"
-        )
-
-        return jsonify({
-            "ok": False,
-            "error": "کد واردشده صحیح نیست."
-        }), 400
-
-    db.execute(
-        "UPDATE otp_sessions SET consumed=1 WHERE id=?",
-        (row["id"],)
-    )
-
-    db.commit()
-
-    log_event(
-        test_id,
-        service_id,
-        "OTP_VERIFY",
-        "success",
-        "verified"
-    )
-
-    return jsonify({
-        "ok": True,
-        "message": "کد آزمایشی با موفقیت تأیید شد."
-    })
+    OTP_STORE.pop((test_id, service), None)
+    add_event("success", f"کد آزمایشی {test_id} تأیید شد.", "otp")
+    return jsonify({"ok": True, "message": "کد آزمایشی با موفقیت تأیید شد."})
 
 
 @app.get("/api/events")
 def events():
-    db = get_db()
+    return jsonify({"ok": True, "events": list(EVENTS)})
 
-    rows = db.execute(
-        """
-        SELECT created_at, test_id, service_id,
-        event_type, result, detail
-        FROM events
-        ORDER BY id DESC
-        LIMIT 100
-        """
-    ).fetchall()
 
+@app.get("/api/debug")
+def debug_status():
     return jsonify({
         "ok": True,
-        "events": [dict(row) for row in rows]
+        "checks": [
+            {"name": "Flask backend", "status": "OK"},
+            {"name": "Python runtime", "status": "OK"},
+            {"name": "Event logger", "status": "OK"},
+            {"name": "OTP simulator", "status": "OK"},
+            {"name": "External SMS delivery", "status": "DISABLED BY DESIGN"},
+        ],
     })
 
 
-@app.post("/api/events/clear")
-@csrf_required
-def clear_events():
-    db = get_db()
-
-    db.execute("DELETE FROM events")
-    db.execute("DELETE FROM otp_sessions")
-
-    db.commit()
-
-    return jsonify({
-        "ok": True,
-        "message": "گزارش‌های آزمایش پاک شدند."
-    })
-
-
-@app.errorhandler(413)
-def too_large(error):
-    return jsonify({
-        "ok": False,
-        "error": "حجم درخواست بیش از حد مجاز است."
-    }), 413
-
-
-@app.errorhandler(404)
-def not_found(error):
-    if request.path.startswith("/api/"):
-        return jsonify({
-            "ok": False,
-            "error": "مسیر پیدا نشد."
-        }), 404
-
-    return "صفحه پیدا نشد.", 404
-
-
-init_db()
+@app.errorhandler(Exception)
+def handle_exception(error):
+    if isinstance(error, HTTPException):
+        return error
+    incident = secrets.token_hex(4)
+    logger.error("Unhandled error %s\n%s", incident, traceback.format_exc())
+    add_event("error", f"خطای داخلی؛ شناسه پیگیری {incident}", "debug")
+    return jsonify({"ok": False, "error": "خطای داخلی رخ داد.", "incident": incident}), 500
 
 
 if __name__ == "__main__":
-    app.run(
-        host="0.0.0.0",
-        port=int(os.environ.get("PORT", "5000")),
-        debug=False
-    )
+    port = int(os.environ.get("PORT", "5000"))
+    app.run(host="0.0.0.0", port=port, debug=False)
