@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#07110d">
+  <meta name="description" content="آزمایشگاه آموزشی و شبیه‌ساز امن OTP">
+  <title>SALEH OTP Security Lab</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+  <script defer src="{{ url_for('static', filename='js/app.js') }}"></script>
+</head>
+<body data-csrf="{{ csrf_token }}">
+  <div class="app-shell">
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-mark">S</div>
+        <div>
+          <strong>SALEH <span>LAB</span></strong>
+          <small>OTP SECURITY CENTER</small>
+        </div>
+      </div>
+      <nav class="nav">
+        <a class="nav-link active" href="#dashboard"><span>▦</span> داشبورد</a>
+        <a class="nav-link" href="#simulator"><span>⌁</span> شبیه‌ساز OTP</a>
+        <a class="nav-link" href="#events"><span>≡</span> گزارش رویدادها</a>
+        <a class="nav-link" href="#security"><span>⬡</span> اصول امنیتی</a>
+      </nav>
+      <div class="sidebar-bottom">
+        <div class="status-line"><i></i> موتور شبیه‌سازی فعال</div>
+        <small>نسخه 1.0.0 · محیط آموزشی</small>
+      </div>
+    </aside>
+
+    <main class="main-content">
+      <header class="topbar">
+        <div>
+          <p class="eyebrow">SECURITY / TRAINING ENVIRONMENT</p>
+          <h1>مرکز آزمایش امنیت OTP</h1>
+          <p class="muted">رفتار کدهای یک‌بارمصرف را در یک محیط کاملاً ساختگی بررسی کن.</p>
+        </div>
+        <div class="top-actions">
+          <span class="environment"><i></i> محیط آزمایشی</span>
+          <div class="avatar">S</div>
+        </div>
+      </header>
+
+      <section class="warning-banner">
+        <span class="warning-icon">!</span>
+        <div><strong>حالت شبیه‌سازی فعال است</strong><p>هیچ پیامک واقعی ارسال نمی‌شود و هیچ سرویس بیرونی فراخوانی نمی‌شود. فقط از شناسه‌های TEST استفاده کن.</p></div>
+      </section>
+
+      <section id="dashboard" class="section">
+        <div class="section-heading">
+          <div><p class="eyebrow">OVERVIEW</p><h2>نمای کلی آزمایشگاه</h2></div>
+          <button class="btn btn-ghost" id="refreshBtn" type="button">↻ به‌روزرسانی</button>
+        </div>
+        <div class="stats-grid">
+          <article class="stat-card"><span>کل رویدادها</span><strong id="totalStat">۰</strong><small>ثبت‌شده در آزمایشگاه</small></article>
+          <article class="stat-card"><span>عملیات موفق</span><strong id="successStat">۰</strong><small>درخواست یا تأیید موفق</small></article>
+          <article class="stat-card"><span>عملیات ناموفق</span><strong id="failedStat">۰</strong><small>شامل محدودیت و کد اشتباه</small></article>
+          <article class="stat-card"><span>کدهای فعال</span><strong id="activeStat">۰</strong><small>هنوز منقضی یا مصرف نشده</small></article>
+        </div>
+      </section>
+
+      <section id="simulator" class="section">
+        <div class="section-heading">
+          <div><p class="eyebrow">OTP PLAYGROUND</p><h2>شبیه‌ساز کد یک‌بارمصرف</h2></div>
+          <span class="pill">LOCAL SIMULATION</span>
+        </div>
+        <div class="simulator-grid">
+          <article class="panel simulator-panel">
+            <div class="panel-title"><div class="panel-icon">⌘</div><div><h3>ساخت کد آزمایشی</h3><p>یک شناسه و سرویس ساختگی انتخاب کن.</p></div></div>
+            <label for="testId">شناسه آزمایشی</label>
+            <input id="testId" type="text" value="TEST-0001" maxlength="9" autocomplete="off" spellcheck="false">
+            <small class="field-help">فقط قالب TEST-0001 تا TEST-9999 پذیرفته می‌شود.</small>
+            <label for="serviceId">سرویس شبیه‌سازی</label>
+            <select id="serviceId">
+              {% for key, name in services.items() %}
+              <option value="{{ key }}">{{ name }}</option>
+              {% endfor %}
+            </select>
+            <button class="btn btn-primary full-width" id="requestBtn" type="button">ساخت کد آزمایشی <span>→</span></button>
+            <div id="requestMessage" class="message" aria-live="polite"></div>
+            <div id="demoCodeBox" class="code-box hidden">
+              <span>کد نمایشی (فقط برای تمرین)</span>
+              <strong id="demoCode">------</strong>
+              <small id="expiryText">اعتبار: ۳ دقیقه</small>
+            </div>
+          </article>
+
+          <article class="panel verify-panel">
+            <div class="panel-title"><div class="panel-icon">✓</div><div><h3>بررسی کد</h3><p>کد شبیه‌سازی‌شده را تأیید کن.</p></div></div>
+            <label for="verifyCode">کد شش‌رقمی</label>
+            <input id="verifyCode" type="text" inputmode="numeric" maxlength="6" placeholder="مثلاً 123456" autocomplete="one-time-code">
+            <div class="verify-note"><span>i</span><p>کد پس از استفاده قابل استفاده مجدد نیست و پس از ۳ دقیقه منقضی می‌شود.</p></div>
+            <button class="btn btn-secondary full-width" id="verifyBtn" type="button">تأیید کد <span>✓</span></button>
+            <div id="verifyMessage" class="message" aria-live="polite"></div>
+            <div class="mini-metrics">
+              <div><strong>۳</strong><span>درخواست در دقیقه</span></div>
+              <div><strong>۱۰</strong><span>درخواست در ساعت</span></div>
+              <div><strong>۱۸۰</strong><span>ثانیه اعتبار کد</span></div>
+            </div>
+          </article>
+        </div>
+      </section>
+
+      <section id="events" class="section">
+        <div class="section-heading">
+          <div><p class="eyebrow">ACTIVITY LOG</p><h2>آخرین رویدادها</h2></div>
+          <button class="btn btn-danger-ghost" id="clearBtn" type="button">پاک‌کردن گزارش‌ها</button>
+        </div>
+        <div class="panel table-panel">
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>زمان</th><th>شناسه</th><th>سرویس</th><th>رویداد</th><th>وضعیت</th><th>جزئیات</th></tr></thead>
+              <tbody id="eventsBody"><tr><td colspan="6" class="empty">هنوز رویدادی ثبت نشده است.</td></tr></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <section id="security" class="section">
+        <div class="section-heading"><div><p class="eyebrow">SECURITY NOTES</p><h2>اصول امنیتی در این آزمایشگاه</h2></div></div>
+        <div class="security-grid">
+          <article class="security-card"><b>01</b><h3>محدودیت نرخ درخواست</h3><p>برای هر شناسه و سرویس، تعداد درخواست‌ها در بازه‌های زمانی محدود می‌شود.</p></article>
+          <article class="security-card"><b>02</b><h3>کد یک‌بارمصرف</h3><p>پس از تأیید موفق، کد مصرف‌شده محسوب می‌شود و دوباره پذیرفته نمی‌شود.</p></article>
+          <article class="security-card"><b>03</b><h3>انقضای خودکار</h3><p>کدهای آزمایشی پس از ۱۸۰ ثانیه اعتبار خود را از دست می‌دهند.</p></article>
+          <article class="security-card"><b>04</b><h3>ثبت رویداد</h3><p>نتیجه درخواست‌ها و بررسی‌ها برای تحلیل رفتار سامانه ثبت می‌شود.</p></article>
+        </div>
+      </section>
+
+      <footer class="footer"><span>SALEH OTP SECURITY LAB</span><span>ساخته‌شده برای آموزش و آزمایش امن</span></footer>
+    </main>
+  </div>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+</body>
+</html>
